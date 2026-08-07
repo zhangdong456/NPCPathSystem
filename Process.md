@@ -1,0 +1,198 @@
+# NPCPathSystem 工程说明（Process.md）
+
+> **本文件目的**：记录整个工程的代码结构、类间调用关系与关键机制，供 AI 新会话快速理解工程，避免逐文件翻阅源码、节省额度。
+> **使用方法**：新对话开始时，把本文件路径（或内容）给 AI：`请阅读 G:\AIWork\Hermes\Unity\NPCPathSystem\Process.md，基于它回答我的问题`。
+> 文件随工程一起拷贝到 `Assets/NPCPathSystem/`（不影响 Unity 编译）。
+
+---
+
+## 一、系统职责
+
+Unity 路人 NPC 路径行走系统：在场景中打点编辑多条行走路径（保存为 ScriptableObject），运行时路人通过 **Animator RootMotion** 沿路径行走、到点待机、随机换路。
+
+**10 条核心需求（均已实现）**：
+1. RootMotion 动画自带位移（Animator 勾选 Apply Root Motion）
+2. 场景打点连曲线（Catmull-Rom，经过每个点，拐弯圆润），自动贴地（向下射线吸附），支持斜坡/楼梯；每点可配待机时间/待机动画参数/待机世界角度
+3. 支持多条路径
+4. 保存为 ScriptableObject（NPCPathData）
+5. 路人随机选路径行走
+6. RootMotion 位移方向由路径决定 → 紧贴路径线
+7. 到点执行待机行为
+8. 走完释放路径，随机新路径（排除刚走完的）
+9. 被占用路径其他路人不可选（互斥）
+10. 旋转只绕 Y 轴，角色永远垂直站立、绝不倾斜
+
+---
+
+## 二、文件清单与职责
+
+| 文件 | 类型 | 职责 |
+|------|------|------|
+| `Runtime/NPCPathData.cs` | ScriptableObject | 数据资产，`paths: List<PathDefinition>`（右键 Create → NPC → 路径数据 创建） |
+| `Runtime/PathDefinition.cs` | [Serializable] 数据+算法 | 单条路径：点列表、isLoop/loopRounds、采样参数；**BuildSamples() 核心采样算法** |
+| `Runtime/PathPointData.cs` | [Serializable] 数据 | 单个路径点：position + enableIdle/waitTime/idleAnimParam*/idleRotationY |
+| `Runtime/NPCPathManager.cs` | MonoBehaviour | 路人管理器：运行时采样缓存、路径占用表、随机分配 |
+| `Runtime/NPCWalker.cs` | MonoBehaviour | 路人控制器：RootMotion 行走、状态机（Moving/Idling/AwaitingPath）、前瞻转向、Animator 参数控制 |
+| `Runtime/NPCWaypointEditor.cs` | MonoBehaviour | 场景内编辑组件（可选方式，窗口方式更推荐） |
+| `Editor/NPCPathEditorWindow.cs` | EditorWindow | **推荐入口**：Tools → NPC → 路径编辑器；路径总览多色显示；SceneView.duringSceneGui 打点 |
+| `Editor/NPCWaypointEditorInspector.cs` | CustomEditor | 场景组件的 Inspector + Scene 交互（可选方式） |
+
+---
+
+## 三、类间调用关系
+
+### 依赖方向
+```
+NPCWalker ──调用──▶ NPCPathManager ──读取──▶ NPCPathData ──包含──▶ PathDefinition ──包含──▶ PathPointData
+(运行时)      TryGetAvailablePath()   (SO资产)      paths[]                    points[]
+              GetSamples/GetPointIndices              BuildSamples() 采样
+              ReleasePath()
+
+编辑器脚本 ──读写──▶ NPCPathData / PathDefinition / PathPointData（直接改字段 + Undo + SetDirty）
+(NPCPathEditorWindow / NPCWaypointEditorInspector)
+```
+
+### 运行期时序（关键调用链）
+```
+Play
+└─ NPCPathManager.Awake → RebuildCache()
+│    for each path: pathData.paths[i].BuildSamples()   ← 采样点列缓存
+│    产出: _sampleCache[i] (Vector3[] 采样点), _pointIndexCache[i] (int[] 路径点→采样点索引)
+└─ NPCWalker.Awake → 缓存 animator / FindObjectOfType<NPCPathManager>()
+└─ NPCWalker.Start → RequestNewPath(-1)
+│    └─ manager.TryGetAvailablePath(exclude) → 随机选未占用路径, 标记占用
+│    └─ 取 _samples/_pointSampleIndices 引用; teleportToPathStart 则瞬移到 samples[0]
+│    └─ _targetIndex = 1; 状态 → Moving
+└─ 每帧:
+│    Update: Moving → RotateTowardPath()（前瞻转向）
+│            Idling → RotateToIdleYaw() + 倒计时
+│            AwaitingPath → 重试定时
+│    OnAnimatorMove: Moving 时步进采样点（见机制1）
+│    ├─ 到达路径点(IsPathPoint) → HandlePointReached → 配置待机 → Idling
+│    ├─ targetIndex 越界 → HandlePathEnd
+│    │    ├─ 循环路径: loopRounds 未满 → _targetIndex=0 下一圈
+│    │    └─ 否则: manager.ReleasePath → RequestNewPath(排除刚走完的)
+└─ Idling 计时结束 → OnIdleFinished → 恢复行走参数 → Moving
+```
+
+---
+
+## 四、核心机制详解
+
+### 机制 1：RootMotion 行走（原生驱动 + 旋转导向，代码不接管位置）
+- **前提**：Animator 勾选 Apply Root Motion；走路动画必须带根位移（否则角色不动）
+- **核心设计**：**不写 OnAnimatorMove**，位置由 Unity 动画系统原生应用（`animator.deltaPosition` 自动加到 transform）
+  - 位移方向 = 角色当前朝向 → 代码只负责把角色**旋转到路径方向**，位移自然贴合路径线
+  - **无滑步**：位置完全由动画决定，代码不量化、不贴采样线
+- 每帧顺序：Update（前瞻转向，旋转朝向路径）→ 动画更新（RootMotion 位移沿新朝向应用；deltaRotation 叠加被无视）→ LateUpdate（**覆盖旋转：动画 deltaRotation 无效** + 贴地吸附 Y）
+- **速度倍率**：通过 `animator.speed`（走路 = speedMultiplier，待机/等待 = 1f），不影响动画品质
+- **贴地（SnapToGround）**：RootMotion 位移是水平的（Y≈0），爬坡/走楼梯靠 LateUpdate 中每帧向下射线把角色 Y 吸附到脚下地面（`snapToGround` 默认开，参数：groundLayer / groundSnapDistance / groundSnapSmooth 平滑限速，楼梯建议 6~10）；瞬移到起点后立即强制贴地一次，避免飘落。**贴地只改 Y，不影响水平动画位移 → 无滑步**
+- 角色可能不完全落在采样线上（真人走路也会切弯）→ 贴线精度由 前瞻距离 + 转向速度 控制
+
+### 机制 2：曲线采样（PathDefinition.BuildSamples）
+流程：Catmull-Rom 密集采样 → 累积弧长 → 按 sampleSpacing 弧长均匀化 → 路径点(anchor)与首尾强制保留
+- Catmull-Rom：每段 4 控制点（前后点），**曲线经过每个路径点**；边界段重复端点；循环路径环绕取点
+- 弧长均匀化：保证路人**线速度均匀**（否则曲线段疏密不均 → 快慢不均）
+- **anchor 强制保留**：均匀化会丢弃过近的点，路径点用 isAnchor 标记强制保留 → 保证待机触发点精确存在（误差 < 0.001m，有单元测试验证）
+- **首尾端点强制保留**：否则终点可能被去重丢弃 → 循环路径闭合偏差（修复过的 bug）
+- 输出：`samples[]`（行走点列）+ `pointSampleIndices[]`（每个原始路径点在 samples 中的索引）+ `totalLength`
+- 备注：Catmull-Rom 直角拐弯曲线外扩，总长略大于折线长度，属正常
+
+### 机制 3：路径占用与随机分配（NPCPathManager）
+- `bool[] _occupied`：一条路径同一时间只允许一个路人
+- `TryGetAvailablePath(int excludeIndex, out pathIndex)`：收集未占用且 ≠ excludeIndex 的路径 → 随机 → 标记占用
+- 全部占用 → 返回 false → 路人 AwaitingPath 定时重试（pathRetryInterval + 随机 0~2s）
+- 循环路径：走完 `loopRounds` 圈才释放（0 = 无限，永久占用该路径）
+
+### 机制 4：路人状态机（NPCWalker）
+```
+        ┌─────────── 到达待机路径点 ───────────┐
+        ▼                                     │
+   Moving ──────────────▶ Idling ──计时结束──▶ Moving
+      │                                        ▲
+      │ 走完(非循环/圈数满)                     │ RequestNewPath 成功
+      ▼                                        │
+   (释放路径) ──TryGetAvailablePath 失败──▶ AwaitingPath ──重试──┘
+```
+- `_targetIndex`：下一个要到达的采样点索引（单调递增；循环路径走完归零）
+- `_loopCount`：循环路径已走圈数
+- **到达判定（CheckArrival）**：位置由动画控制无法精确落在采样点，用**水平距离 < arriveDistance（默认0.3m）或目标点已在身后（投影 < 0，防急弯卡死）**判定到达；到达后若该采样点是路径点（∈ _pointSampleIndices）则触发待机
+
+### 机制 5：旋转（NPCWalker，永远只绕 Y 轴）
+- 所有旋转只执行 `transform.rotation = Quaternion.Euler(0f, yaw, 0f)` → X/Z 恒 0，物理上不可能倾斜（需求 8）
+- **旋转 100% 由代码控制**：维护私有 `_currentYaw`，`RotateYTowards` 对它做 `Mathf.DeltaAngle` 差角 + 每帧 clamp（rotationSpeed 度/秒），再 `ApplyRotation()` 写入 transform
+- **LateUpdate 无条件 ApplyRotation()**：动画更新阶段 Unity 会把 RootMotion 的 `deltaRotation`（走路动画根骨骼每帧微小摆动，±0.5°级）叠加到 transform 上，若放任不管，朝向会在目标角附近高频抖动 → **视觉卡顿**；LateUpdate 覆盖后动画的 deltaRotation 完全无效，位移方向仍跟随代码朝向（deltaPosition 应用在动画阶段，方向 = 当时 transform.forward = 代码朝向）
+- **Moving 时 = 前瞻转向**（转弯平滑的关键）：
+  - 目标 = `GetLookAheadPoint()`：沿曲线从角色位置累积 `lookAheadDistance`(默认0.8m) 弧长，在最后一段**线性插值**出的连续前瞻点
+  - 前瞻点随角色前进在曲线上**连续滑动** → 目标角度每帧连续微调，**无任何跳变** → 旋转绝对平滑
+  - ⚠️ 旧实现返回"距离≥阈值的固定采样点"，切换瞬间目标角度跳变（急弯可达 10~20°），clamp 限速追赶 → **"转一下停一下"的阶梯卡顿**（已修复）
+  - 循环路径 `% count` 绕回；非循环到末尾返回终点；每帧 O(前瞻覆盖点数)≈6 次迭代
+- **Idling 时 = 朝 idleRotationY**（世界绝对角度，0=+Z，90=+X）
+
+### 机制 6：待机行为（路径点配置 → 执行）
+- 配置在 `PathPointData`：enableIdle / waitTime / idleAnimParamName+Type+Value（Bool/Int/Float/Trigger）/ idleRotationY
+- 进入（HandlePointReached）：`SetWalkParams(false)` 关行走动画 → `SetIdleParams(true, pt)` 开待机动画（**路径点参数覆盖 Walker 默认**）→ 旋转到 idleRotationY → 计时
+- 结束（OnIdleFinished）：恢复行走参数 → `_targetIndex++` 继续走
+
+### 机制 7：Animator 参数控制
+- Walker 上两组可配置：`walkAnimParam*`（行走）、`idleAnimParam*`（默认待机）
+- Bool：enable 设配置值 / 关闭设反值；Int/Float：关闭设 0；Trigger：SetTrigger / ResetTrigger
+- 参数名为空 = 不设置（用户状态机可只用默认状态切换）
+
+### 机制 8：编辑器窗口（NPCPathEditorWindow，推荐入口）
+- `[MenuItem("Tools/NPC/路径编辑器 (Path Editor)")]`；资产右键菜单 `Assets/NPC/在路径编辑器中打开`
+- 窗口持有全部编辑状态（pathData/editingPathIndex/selectedPointIndex/addPointMode/groundLayer/showAllPaths），不依赖场景物体
+- **Scene 交互通过 `SceneView.duringSceneGui` 静态事件**：OnEnable 注册 / OnDisable 注销（窗口开着即生效，无需选中物体）
+- 路径总览：`showAllPaths=true` 时所有路径用 10 色调色板（`GetPathColor(i)`）绘制曲线+箭头+点，当前编辑路径提亮
+- 打点：addPointMode 下左键点击 → `HandleUtility.GUIPointToWorldRay` + `Physics.Raycast` → 命中且 normal.y>0.3 → 向下二次射线吸附（SnapToGround）→ AddPointAt；**Esc 退出**（右键保留给 Scene 视角操作）
+- 窗口关闭存 EditorPrefs（资产路径），重开自动恢复
+- 地面层级编辑：`EditorGUILayout.MaskField` + `UnityEditorInternal.InternalEditorUtility.layers`（⚠️ LayerMaskField 在该程序集不可用）
+
+### 机制 9：场景组件方式（NPCWaypointEditor + Inspector，可选）
+- 与窗口功能等价：选中组件物体时 OnSceneGUI 画线/打点/手柄；Inspector 面板操作
+- ⚠️ 两种编辑器勿同时并行改同一资产
+
+---
+
+## 五、关键约束与坑（改代码必读）
+
+1. **走路动画必须带根位移**，否则角色原地不动（RootMotion 位移为 0，旋转无意义）
+2. **ApplyRootMotion 必须勾选**（不勾选会警告）
+3. **旋转绝不用 LookAt / 绝不设置 X/Z 旋转** —— 用户明确要求永不倾斜（需求 8）；旋转 100% 代码控制（_currentYaw + LateUpdate 覆盖动画 deltaRotation，同时消除抖动卡顿）
+4. **不写 OnAnimatorMove**（写了 Unity 就不再自动应用根位移，会退回到代码接管位置）
+5. 打点模式下**右键是场景视角操作**，退出只能用 Esc（用户明确要求，曾改过）
+6. **撤销顺序**：Inspector/窗口改 SO 数据用"先读局部变量 → 检测变化 → 再 Undo.RecordObject + 赋值"模式；PositionHandle 拖动是"EndChangeCheck 后再 RecordObject"（值未写回，顺序正确）
+7. 编辑器所有修改 SO 后必须 `EditorUtility.SetDirty`；结构性操作（增删路径/点）用 Undo.RecordObject
+8. 采样间距（sampleSpacing 默认 0.15m）决定曲线精细度；楼梯建议**每级台阶打点**（曲线贴合台阶、方向指引准），斜坡高度由运行时**贴地射线**吸附（不再依赖采样线高度）
+9. 路径点少于 2 个的路径会被跳过（采样为空，Walker 警告并释放）
+10. 循环路径无限圈 = 永久占用，其他路人不可选
+11. **贴地（SnapToGround）只改 Y**：RootMotion 位移是水平的，爬坡/走楼梯靠 LateUpdate 向下射线吸附 Y（参数 groundLayer/groundSnapDistance/groundSnapSmooth）；与水平移动互不干扰
+12. 楼梯台阶过渡观感由 groundSnapSmooth 控制：过小会"飘"，过大会"瞬移跳阶"，建议 6~10 实测调
+
+---
+
+## 六、编译验证命令（Windows git-bash + Unity 2022.3.62f3c1）
+
+```bash
+cd /g/AIWork/Hermes/Unity/NPCPathSystem
+MONO="/d/UnityHub/Editor/2022.3.62f3c1/Editor/Data/MonoBleedingEdge/bin/mono.exe"
+CSC="/d/UnityHub/Editor/2022.3.62f3c1/Editor/Data/MonoBleedingEdge/lib/mono/4.5/csc.exe"
+UE="/d/UnityHub/Editor/2022.3.62f3c1/Editor/Data/Managed/UnityEngine"
+NS="$UE/../MonoBleedingEdge/lib/mono/4.5/Facades/netstandard.dll"
+REF="-r:$NS"; for f in "$UE"/*.dll; do REF="$REF -r:$f"; done
+# Runtime
+"$MONO" "$CSC" -nologo -target:library -out:/tmp/NPCRuntime.dll -langversion:latest $REF Runtime/*.cs
+# Editor（需先编译 Runtime）
+"$MONO" "$CSC" -nologo -target:library -out:/tmp/NPCEditor.dll -langversion:latest -r:/tmp/NPCRuntime.dll $REF Editor/*.cs
+```
+- 注意：所有路径参数需 cygpath -w 转 Windows 格式（mono 是 Windows 程序）
+- 采样算法可用独立 exe 单测（引用 NPCRuntime.dll + UnityEngine 模块 dll，MONO_PATH 指向 UnityEngine 目录），曾验证 6 项：路径点精确保留/循环闭合/斜坡插值/密集点/两点路径/单点容错
+
+---
+
+## 七、扩展点（未实现，可在此基础上加）
+
+- 批量生成路人（Instantiate NPCWalker 预制体，自动经 Manager 分配）
+- 路人避让/间距约束（当前靠占用互斥规避，无碰撞避让）
+- LineRenderer 运行时显示路径调试
+- 路径点插入/复制（当前只有尾部追加、删除、拖动微调）
