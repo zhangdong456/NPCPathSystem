@@ -22,6 +22,9 @@ namespace NPCPathSystem
         [Tooltip("开启后在 Scene 视图点击地面即可添加路径点；按 Esc 退出（右键保留给场景视角操作）")]
         public bool addPointMode = false;
 
+        [Tooltip("开启后在 Scene 视图点击曲线附近，在最近的两个路径点之间插入新点；按 Esc 退出（与打点模式互斥）")]
+        public bool insertPointMode = false;
+
         [Tooltip("打点射线与地面吸附检测使用的层级（默认所有层）")]
         public LayerMask groundLayer = ~0;
 

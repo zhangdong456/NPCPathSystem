@@ -13,6 +13,7 @@ namespace NPCPathSystem
     public class NPCPathEditorWindow : EditorWindow
     {
         private const string PrefsPathKey = "NPCPathSystem.PathEditor.PathData";
+        private const float InsertOffsetDistance = 0.5f;   // 插入/复制的新点沿路径方向偏移距离（避免与源点完全重叠）
 
         // 路径总览调色板（超过 10 条自动循环）
         private static readonly Color[] PathColors =
@@ -64,6 +65,7 @@ namespace NPCPathSystem
         private int selectedPointIndex = -1;   // 当前选中的路径点索引
         private int selectedPathIndex = -1;    // 选中点所属路径索引
         private bool addPointMode = false;
+        private bool insertPointMode = false;  // 插入模式：点击曲线在两点之间插入新点（与打点模式互斥）
         private LayerMask groundLayer = ~0;
         private bool snapToGround = true;
         private float snapMaxDistance = 100f;
@@ -220,8 +222,17 @@ namespace NPCPathSystem
         private void DrawPointButtons(PathDefinition def)
         {
             EditorGUILayout.LabelField("路径点管理（" + def.pathName + "）", EditorStyles.boldLabel);
+            // 打点/插入两模式互斥：勾选任一自动关闭另一个
+            bool oldAdd = addPointMode, oldInsert = insertPointMode;
             addPointMode = EditorGUILayout.ToggleLeft(
                 "打点模式：在 Scene 视图点击地面添加路径点（Esc 退出）", addPointMode);
+            insertPointMode = EditorGUILayout.ToggleLeft(
+                "插入模式：在 Scene 视图点击曲线，在最近的两点之间插入路径点（Esc 退出）", insertPointMode);
+            if (addPointMode && insertPointMode)
+            {
+                if (addPointMode != oldAdd) insertPointMode = false;      // 刚勾选打点 → 关插入
+                else if (insertPointMode != oldInsert) addPointMode = false; // 刚勾选插入 → 关打点
+            }
 
             EditorGUILayout.BeginHorizontal();
             if (GUILayout.Button("清空所有点"))
@@ -291,6 +302,17 @@ namespace NPCPathSystem
             PathPointData pt = def.points[selectedPointIndex];
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("选中点：点" + selectedPointIndex + "（Scene 视图拖动黄色手柄可微调位置）", EditorStyles.boldLabel);
+
+            // 插入 / 复制操作（新点自动选中，可立即拖手柄微调）
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("插入到点之前"))
+                InsertPointRelative(def, selectedPointIndex, -1);
+            if (GUILayout.Button("插入到点之后"))
+                InsertPointRelative(def, selectedPointIndex, +1);
+            if (GUILayout.Button("复制该点"))
+                DuplicatePoint(def, selectedPointIndex);
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.LabelField("新点沿路径方向偏移 " + InsertOffsetDistance + "m，插入后自动选中（黄色手柄可微调）", EditorStyles.miniLabel);
 
             // 先读局部变量，检测到变化后再统一写回（保证 Undo 正确）
             Vector3 newPos = EditorGUILayout.Vector3Field("位置", pt.position);
@@ -407,6 +429,107 @@ namespace NPCPathSystem
             selectedPointIndex = def.points.Count - 1;
             selectedPathIndex = editingPathIndex;
             EditorUtility.SetDirty(pathData);
+        }
+
+        /// <summary>在指定索引处插入新点（自动吸附地面 + 自动选中新点）</summary>
+        private void InsertPointAt(PathDefinition def, int index, Vector3 pos)
+        {
+            if (def == null) return;
+            Undo.RecordObject(pathData, "插入路径点");
+            def.points.Insert(Mathf.Clamp(index, 0, def.points.Count), new PathPointData { position = pos });
+            selectedPointIndex = Mathf.Clamp(index, 0, def.points.Count - 1);
+            selectedPathIndex = editingPathIndex;
+            EditorUtility.SetDirty(pathData);
+        }
+
+        /// <summary>按钮插入：在选中点之前(-1)/之后(+1)插入新点，沿路径方向偏移 InsertOffsetDistance 避免完全重叠</summary>
+        private void InsertPointRelative(PathDefinition def, int pointIndex, int dir)
+        {
+            if (def == null || pointIndex < 0 || pointIndex >= def.points.Count) return;
+            Vector3 basePos = def.points[pointIndex].position;
+            Vector3 fwd = ForwardDirAt(def, pointIndex);
+            Vector3 pos = fwd.sqrMagnitude > 0.0001f
+                ? basePos + fwd.normalized * (InsertOffsetDistance * dir)
+                : basePos;
+            if (snapToGround) pos = SnapToGround(pos);
+            int insertIndex = pointIndex + (dir > 0 ? 1 : 0);
+            InsertPointAt(def, insertIndex, pos);
+        }
+
+        /// <summary>复制选中点的全部属性（位置 + 待机配置），紧跟选中点之后插入，自动选中</summary>
+        private void DuplicatePoint(PathDefinition def, int pointIndex)
+        {
+            if (def == null || pointIndex < 0 || pointIndex >= def.points.Count) return;
+            Undo.RecordObject(pathData, "复制路径点");
+            PathPointData src = def.points[pointIndex];
+            PathPointData copy = src.Clone();
+            // 沿路径方向偏移，避免与源点完全重叠
+            Vector3 fwd = ForwardDirAt(def, pointIndex);
+            if (fwd.sqrMagnitude > 0.0001f)
+                copy.position = src.position + fwd.normalized * InsertOffsetDistance;
+            if (snapToGround) copy.position = SnapToGround(copy.position);
+            def.points.Insert(pointIndex + 1, copy);
+            selectedPointIndex = pointIndex + 1;
+            selectedPathIndex = editingPathIndex;
+            EditorUtility.SetDirty(pathData);
+        }
+
+        /// <summary>路径点 i 处的路径前进方向：优先 下一点→本点，否则 本点→上一点（首尾点时用相邻方向）</summary>
+        private Vector3 ForwardDirAt(PathDefinition def, int i)
+        {
+            int n = def.points.Count;
+            if (n < 2) return Vector3.zero;
+            if (i + 1 < n) return def.points[i + 1].position - def.points[i].position;
+            if (i - 1 >= 0) return def.points[i].position - def.points[i - 1].position;
+            return Vector3.zero;
+        }
+
+        /// <summary>插入模式：点击曲线位置 → 找最近的路径段（用采样点列判定）→ 把新点插在该段第二个锚点之前</summary>
+        private void InsertPointNearClick(PathDefinition def, Vector3 worldPos)
+        {
+            if (def == null) return;
+            def.BuildSamples();
+            if (def.samples == null || def.samples.Length < 2
+                || def.pointSampleIndices == null || def.pointSampleIndices.Length < 2)
+            {
+                Debug.LogWarning("[路径编辑器] 当前路径点少于 2 个，无法插入（请先用打点模式添加至少 2 个点）。");
+                return;
+            }
+            int n = def.points.Count;
+            int segCount = def.isLoop ? n : n - 1;
+            int bestSeg = 0;
+            float bestDist = float.PositiveInfinity;
+            int sampleCount = def.samples.Length;
+            for (int seg = 0; seg < segCount; seg++)
+            {
+                int a = def.pointSampleIndices[seg];
+                int b = def.pointSampleIndices[(seg + 1) % n];
+                if (a <= b)
+                {
+                    for (int s = a; s <= b; s++)
+                        bestDist = CloserSegmentSample(def, s, worldPos, bestDist, ref bestSeg, seg);
+                }
+                else
+                {
+                    // 循环路径首尾环绕段：采样数组绕回
+                    for (int s = a; s < sampleCount; s++)
+                        bestDist = CloserSegmentSample(def, s, worldPos, bestDist, ref bestSeg, seg);
+                    for (int s = 0; s <= b; s++)
+                        bestDist = CloserSegmentSample(def, s, worldPos, bestDist, ref bestSeg, seg);
+                }
+            }
+            // 插入到该段第二个锚点之前；循环路径最后一段 → 末尾
+            int insertIndex = bestSeg + 1;
+            if (insertIndex > def.points.Count) insertIndex = def.points.Count;
+            InsertPointAt(def, insertIndex, worldPos);
+        }
+
+        private static float CloserSegmentSample(PathDefinition def, int sampleIndex, Vector3 target,
+            float currentBest, ref int bestSeg, int seg)
+        {
+            float d = (def.samples[sampleIndex] - target).sqrMagnitude;
+            if (d < currentBest) { currentBest = d; bestSeg = seg; }
+            return currentBest;
         }
 
         private Vector3 SnapToGround(Vector3 pos)
@@ -548,7 +671,7 @@ namespace NPCPathSystem
                     else cap = Handles.SphereHandleCap;
                     if (Handles.Button(pos, Quaternion.identity, size * 1.5f, size * 1.5f, cap))
                     {
-                        if (!addPointMode)
+                        if (!addPointMode && !insertPointMode)
                         {
                             selectedPointIndex = i;
                             selectedPathIndex = editingPathIndex;
@@ -573,7 +696,7 @@ namespace NPCPathSystem
                     Handles.color = new Color(0.3f, 1f, 0.55f, 0.95f);
                     if (Handles.Button(pos, Quaternion.identity, size * 1.4f, size * 1.4f, Handles.CubeHandleCap))
                     {
-                        if (!addPointMode)
+                        if (!addPointMode && !insertPointMode)
                         {
                             selectedPointIndex = i;
                             selectedPathIndex = editingPathIndex;
@@ -585,7 +708,7 @@ namespace NPCPathSystem
                     Handles.color = isSel ? Color.yellow : Color.cyan;
                     if (Handles.Button(pos, Quaternion.identity, size, size, Handles.SphereHandleCap))
                     {
-                        if (!addPointMode)
+                        if (!addPointMode && !insertPointMode)
                         {
                             selectedPointIndex = i;
                             selectedPathIndex = editingPathIndex;
@@ -602,8 +725,8 @@ namespace NPCPathSystem
                 }
             }
 
-            // 选中点拖动手柄（打点模式下隐藏，避免误拖）
-            if (!addPointMode && selectedPointIndex >= 0 && selectedPathIndex == editingPathIndex
+            // 选中点拖动手柄（打点/插入模式下隐藏，避免误拖）
+            if (!addPointMode && !insertPointMode && selectedPointIndex >= 0 && selectedPathIndex == editingPathIndex
                 && selectedPointIndex < def.points.Count)
             {
                 PathPointData pt = def.points[selectedPointIndex];
@@ -618,13 +741,13 @@ namespace NPCPathSystem
             }
         }
 
-        /// <summary>Scene 视图输入：打点、Esc 退出打点模式（右键保留给视角操作）</summary>
+        /// <summary>Scene 视图输入：打点、插入、Esc 退出模式（右键保留给视角操作）</summary>
         private void HandleSceneInput()
         {
             Event e = Event.current;
 
-            // 打点模式：左键点击地面添加路径点
-            if (addPointMode && e.type == EventType.MouseDown && e.button == 0)
+            // 打点/插入模式：左键点击地面（插入模式点击曲线附近位置，插到最近的两点之间）
+            if ((addPointMode || insertPointMode) && e.type == EventType.MouseDown && e.button == 0)
             {
                 Ray ray = HandleUtility.GUIPointToWorldRay(e.mousePosition);
                 if (Physics.Raycast(ray, out RaycastHit hit, 2000f, groundLayer.value))
@@ -632,7 +755,8 @@ namespace NPCPathSystem
                     Vector3 pos = hit.point;
                     if (snapToGround && hit.normal.y > 0.3f)
                         pos = SnapToGround(pos);   // 向下吸附贴地（斜坡/楼梯）
-                    AddPointAt(pos);
+                    if (addPointMode) AddPointAt(pos);
+                    else InsertPointNearClick(CurrentDef(), pos);
                     e.Use();
                 }
                 else
@@ -642,10 +766,11 @@ namespace NPCPathSystem
                 return;
             }
 
-            // Esc：退出打点模式（右键保留给 Scene 视图旋转/移动视角用）
-            if (addPointMode && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
+            // Esc：退出打点/插入模式（右键保留给 Scene 视图旋转/移动视角用）
+            if ((addPointMode || insertPointMode) && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
             {
                 addPointMode = false;
+                insertPointMode = false;
                 e.Use();
             }
         }
@@ -654,8 +779,11 @@ namespace NPCPathSystem
         {
             Handles.BeginGUI();
             GUI.color = Color.yellow;
-            GUILayout.BeginArea(new Rect(12, 12, 380, 64));
-            GUILayout.Label("● 打点模式：左键点击地面添加路径点（自动吸附地面）\n   Esc 退出打点模式", GUI.skin.box);
+            GUILayout.BeginArea(new Rect(12, 12, 400, 72));
+            if (addPointMode)
+                GUILayout.Label("● 打点模式：左键点击地面添加路径点（自动吸附地面）\n   Esc 退出打点模式", GUI.skin.box);
+            else if (insertPointMode)
+                GUILayout.Label("● 插入模式：左键点击曲线附近，在最近的两个路径点之间插入新点\n   Esc 退出插入模式", GUI.skin.box);
             GUILayout.EndArea();
             GUI.color = Color.white;
             Handles.EndGUI();

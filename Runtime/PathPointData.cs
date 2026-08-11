@@ -37,5 +37,24 @@ namespace NPCPathSystem
 
         [Tooltip("待机时面朝的世界绝对角度（Yaw，单位度；0 = +Z 方向，90 = +X 方向）")]
         public float idleRotationY = 0f;
+
+        /// <summary>
+        /// 深拷贝本路径点的全部属性（位置 + 待机配置），供编辑器"复制路径点"使用。
+        /// </summary>
+        public PathPointData Clone()
+        {
+            return new PathPointData
+            {
+                position = position,
+                enableIdle = enableIdle,
+                waitTime = waitTime,
+                idleAnimParamName = idleAnimParamName,
+                idleAnimParamType = idleAnimParamType,
+                idleAnimParamBool = idleAnimParamBool,
+                idleAnimParamInt = idleAnimParamInt,
+                idleAnimParamFloat = idleAnimParamFloat,
+                idleRotationY = idleRotationY
+            };
+        }
     }
 }

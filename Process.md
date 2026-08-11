@@ -148,11 +148,15 @@ Play
 - **待机点可视化**：`enableIdle` 的点 = 橙色大球（1.5 倍）+ 竖直短线 + 水平光环（比普通点醒目）；`idleRotationY` 非 0（约等于 0 视为 0）时从球边缘在水平面画**黄色箭头**指示待机面朝方向，一直显示（选中与否都显示）；总览模式（showAllPaths）同样绘制（普通点仍按路径色）
 - **起点可视化**：每条路径第 1 个点（points[0]）= **亮绿方块**（与圆球节点明显区分）；若该点同时启用待机则为**橙色方块**（保留待机识别，仍带竖线/光环/箭头）；当前编辑路径的起点上方显示 `Start` 文字标签，总览模式只画方块不画文字（避免多条路径文字遮挡）
 - 打点：addPointMode 下左键点击 → `HandleUtility.GUIPointToWorldRay` + `Physics.Raycast` → 命中且 normal.y>0.3 → 向下二次射线吸附（SnapToGround）→ AddPointAt；**Esc 退出**（右键保留给 Scene 视角操作）
+- **插入**：① 按钮式：选中点后在点面板点「插入到点之前/之后」，新点 = 选中点沿路径方向偏移 0.5m（`ForwardDirAt`：优先 下一点→本点 方向，首尾点用相邻方向；`snapToGround` 开启时再吸附地面），插到 `points` 对应位置；② Scene 式：勾选「插入模式」（与打点模式互斥）后点击曲线附近 → `InsertPointNearClick`：用 `BuildSamples()` 的采样点列 + `pointSampleIndices` 找最近的路径段（循环路径最后一段为采样数组绕回段），新点插在该段第二个锚点之前（循环末段插到末尾）
+- **复制**：选中点后面板点「复制该点」→ `PathPointData.Clone()` 深拷贝全部属性（位置+待机配置）→ 紧跟选中点之后插入，位置沿路径方向偏移 0.5m（避免完全重叠）
+- 插入/复制的新点一律**自动选中**（`selectedPointIndex` 指向新点，可立即拖手柄微调）；Undo 名称区分「插入路径点」「复制路径点」
 - 窗口关闭存 EditorPrefs（资产路径），重开自动恢复
 - 地面层级编辑：`EditorGUILayout.MaskField` + `UnityEditorInternal.InternalEditorUtility.layers`（⚠️ LayerMaskField 在该程序集不可用）
 
 ### 机制 9：场景组件方式（NPCWaypointEditor + Inspector，可选）
 - 与窗口功能等价：选中组件物体时 OnSceneGUI 画线/打点/手柄；Inspector 面板操作；待机点可视化与窗口一致（橙色大球+竖线+水平光环，`idleRotationY` 非 0 画黄色角度箭头），起点为亮绿方块 + `Start` 标签
+- 插入/复制与窗口一致：Inspector 选中点面板的「插入到点之前/之后」「复制该点」按钮；组件 Inspector 的「插入模式」开关（`insertPointMode` 字段，与 addPointMode 互斥）在 Scene 点击曲线插入；新点偏移 0.5m 并自动选中
 - ⚠️ 两种编辑器勿同时并行改同一资产
 
 ---
@@ -208,4 +212,3 @@ REF="-r:$NS"; for f in "$UE"/*.dll; do REF="$REF -r:$f"; done
 - 批量生成路人（Instantiate NPCWalker 预制体，自动经 Manager 分配）
 - 路人避让/间距约束（当前靠占用互斥规避，无碰撞避让）
 - LineRenderer 运行时显示路径调试
-- 路径点插入/复制（当前只有尾部追加、删除、拖动微调）
