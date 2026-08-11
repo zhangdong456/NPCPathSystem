@@ -462,17 +462,21 @@ namespace NPCPathSystem
                             HandleUtility.GetHandleSize(def.samples[s]) * 0.35f, EventType.Repaint);
                 }
 
-                // 路径点小球：普通点按路径颜色；待机点橙色标记 + 竖线/光环 + 角度箭头
+                // 路径点：普通点按路径颜色小球；起点=亮绿方块；待机点=橙色标记（起点方块/其余球）+ 竖线/光环 + 角度箭头
                 for (int k = 0; k < def.points.Count; k++)
                 {
                     PathPointData pt = def.points[k];
                     Vector3 p = pt.position;
                     float size = HandleUtility.GetHandleSize(p) * 0.1f;
+                    bool isStart = (k == 0);   // 起点特殊显示
 
                     if (pt.enableIdle)
                     {
                         Handles.color = new Color(1f, 0.55f, 0f, 0.9f);
-                        Handles.SphereHandleCap(0, p, Quaternion.identity, size * 2.6f, EventType.Repaint);
+                        if (isStart)
+                            Handles.CubeHandleCap(0, p, Quaternion.identity, size * 2.8f, EventType.Repaint);
+                        else
+                            Handles.SphereHandleCap(0, p, Quaternion.identity, size * 2.6f, EventType.Repaint);
                         Handles.DrawLine(p, p + Vector3.up * size * 4f);
                         Handles.color = new Color(1f, 0.75f, 0.2f, 0.85f);
                         Handles.DrawWireDisc(p + Vector3.up * 0.03f, Vector3.up, size * 2f);
@@ -484,6 +488,12 @@ namespace NPCPathSystem
                             Handles.ArrowHandleCap(0, p + rot * Vector3.forward * (size * 1.2f),
                                 rot, size * 3.5f, EventType.Repaint);
                         }
+                    }
+                    else if (isStart)
+                    {
+                        // 起点（无待机）：亮绿方块（总览模式不画文字，避免多条路径遮挡）
+                        Handles.color = new Color(0.3f, 1f, 0.55f, 0.95f);
+                        Handles.CubeHandleCap(0, p, Quaternion.identity, size * 2.4f, EventType.Repaint);
                     }
                     else
                     {
@@ -526,13 +536,17 @@ namespace NPCPathSystem
                 PathPointData pt = def.points[i];
                 Vector3 pos = pt.position;
                 bool isSel = (i == selectedPointIndex && selectedPathIndex == editingPathIndex);
+                bool isStart = (i == 0);   // 起点特殊显示
                 float size = HandleUtility.GetHandleSize(pos) * 0.12f;
 
                 if (pt.enableIdle)
                 {
-                    // 待机点特殊表现：橙色大球 + 竖直短线 + 水平光环
+                    // 待机点特殊表现：橙色标记（起点=方块，其余=大球）+ 竖直短线 + 水平光环
                     Handles.color = new Color(1f, 0.55f, 0f, 0.9f);
-                    if (Handles.Button(pos, Quaternion.identity, size * 1.5f, size * 1.5f, Handles.SphereHandleCap))
+                    Handles.CapFunction cap;
+                    if (isStart) cap = Handles.CubeHandleCap;
+                    else cap = Handles.SphereHandleCap;
+                    if (Handles.Button(pos, Quaternion.identity, size * 1.5f, size * 1.5f, cap))
                     {
                         if (!addPointMode)
                         {
@@ -553,6 +567,19 @@ namespace NPCPathSystem
                             rot, size * 4f, EventType.Repaint);
                     }
                 }
+                else if (isStart)
+                {
+                    // 起点（无待机）：亮绿方块
+                    Handles.color = new Color(0.3f, 1f, 0.55f, 0.95f);
+                    if (Handles.Button(pos, Quaternion.identity, size * 1.4f, size * 1.4f, Handles.CubeHandleCap))
+                    {
+                        if (!addPointMode)
+                        {
+                            selectedPointIndex = i;
+                            selectedPathIndex = editingPathIndex;
+                        }
+                    }
+                }
                 else
                 {
                     Handles.color = isSel ? Color.yellow : Color.cyan;
@@ -564,6 +591,14 @@ namespace NPCPathSystem
                             selectedPathIndex = editingPathIndex;
                         }
                     }
+                }
+
+                // 起点文字标签（只在当前编辑路径显示）
+                if (isStart)
+                {
+                    GUI.color = new Color(0.3f, 1f, 0.55f, 1f);
+                    Handles.Label(pos + Vector3.up * (size * (pt.enableIdle ? 6.5f : 5.5f)), "Start");
+                    GUI.color = Color.white;
                 }
             }
 
