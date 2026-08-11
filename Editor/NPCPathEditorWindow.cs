@@ -462,13 +462,34 @@ namespace NPCPathSystem
                             HandleUtility.GetHandleSize(def.samples[s]) * 0.35f, EventType.Repaint);
                 }
 
-                // 路径点小球（按路径颜色）
-                Handles.color = col;
+                // 路径点小球：普通点按路径颜色；待机点橙色标记 + 竖线/光环 + 角度箭头
                 for (int k = 0; k < def.points.Count; k++)
                 {
-                    Vector3 p = def.points[k].position;
+                    PathPointData pt = def.points[k];
+                    Vector3 p = pt.position;
                     float size = HandleUtility.GetHandleSize(p) * 0.1f;
-                    Handles.SphereHandleCap(0, p, Quaternion.identity, size * 2f, EventType.Repaint);
+
+                    if (pt.enableIdle)
+                    {
+                        Handles.color = new Color(1f, 0.55f, 0f, 0.9f);
+                        Handles.SphereHandleCap(0, p, Quaternion.identity, size * 2.6f, EventType.Repaint);
+                        Handles.DrawLine(p, p + Vector3.up * size * 4f);
+                        Handles.color = new Color(1f, 0.75f, 0.2f, 0.85f);
+                        Handles.DrawWireDisc(p + Vector3.up * 0.03f, Vector3.up, size * 2f);
+
+                        if (!Mathf.Approximately(pt.idleRotationY, 0f))
+                        {
+                            Quaternion rot = Quaternion.Euler(0f, pt.idleRotationY, 0f);
+                            Handles.color = Color.yellow;
+                            Handles.ArrowHandleCap(0, p + rot * Vector3.forward * (size * 1.2f),
+                                rot, size * 3.5f, EventType.Repaint);
+                        }
+                    }
+                    else
+                    {
+                        Handles.color = col;
+                        Handles.SphereHandleCap(0, p, Quaternion.identity, size * 2f, EventType.Repaint);
+                    }
                 }
             }
         }
@@ -502,24 +523,48 @@ namespace NPCPathSystem
 
             for (int i = 0; i < def.points.Count; i++)
             {
-                Vector3 pos = def.points[i].position;
+                PathPointData pt = def.points[i];
+                Vector3 pos = pt.position;
                 bool isSel = (i == selectedPointIndex && selectedPathIndex == editingPathIndex);
-
-                Handles.color = def.points[i].enableIdle
-                    ? new Color(1f, 0.55f, 0f, 0.9f)
-                    : (isSel ? Color.yellow : Color.cyan);
-
                 float size = HandleUtility.GetHandleSize(pos) * 0.12f;
-                if (Handles.Button(pos, Quaternion.identity, size, size, Handles.SphereHandleCap))
+
+                if (pt.enableIdle)
                 {
-                    if (!addPointMode)
+                    // 待机点特殊表现：橙色大球 + 竖直短线 + 水平光环
+                    Handles.color = new Color(1f, 0.55f, 0f, 0.9f);
+                    if (Handles.Button(pos, Quaternion.identity, size * 1.5f, size * 1.5f, Handles.SphereHandleCap))
                     {
-                        selectedPointIndex = i;
-                        selectedPathIndex = editingPathIndex;
+                        if (!addPointMode)
+                        {
+                            selectedPointIndex = i;
+                            selectedPathIndex = editingPathIndex;
+                        }
+                    }
+                    Handles.DrawLine(pos, pos + Vector3.up * size * 5f);
+                    Handles.color = new Color(1f, 0.75f, 0.2f, 0.85f);
+                    Handles.DrawWireDisc(pos + Vector3.up * 0.03f, Vector3.up, size * 2.2f);
+
+                    // 待机面朝角度箭头：idleRotationY 非 0 时黄色箭头（从球边缘出发，水平面指向）
+                    if (!Mathf.Approximately(pt.idleRotationY, 0f))
+                    {
+                        Quaternion rot = Quaternion.Euler(0f, pt.idleRotationY, 0f);
+                        Handles.color = Color.yellow;
+                        Handles.ArrowHandleCap(0, pos + rot * Vector3.forward * (size * 1.4f),
+                            rot, size * 4f, EventType.Repaint);
                     }
                 }
-                if (def.points[i].enableIdle)
-                    Handles.DrawLine(pos, pos + Vector3.up * size * 5f);
+                else
+                {
+                    Handles.color = isSel ? Color.yellow : Color.cyan;
+                    if (Handles.Button(pos, Quaternion.identity, size, size, Handles.SphereHandleCap))
+                    {
+                        if (!addPointMode)
+                        {
+                            selectedPointIndex = i;
+                            selectedPathIndex = editingPathIndex;
+                        }
+                    }
+                }
             }
 
             // 选中点拖动手柄（打点模式下隐藏，避免误拖）

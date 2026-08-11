@@ -144,12 +144,13 @@ Play
 - 窗口持有全部编辑状态（pathData/editingPathIndex/selectedPointIndex/addPointMode/groundLayer/showAllPaths），不依赖场景物体
 - **Scene 交互通过 `SceneView.duringSceneGui` 静态事件**：OnEnable 注册 / OnDisable 注销（窗口开着即生效，无需选中物体）
 - 路径总览：`showAllPaths=true` 时所有路径用 10 色调色板（`GetPathColor(i)`）绘制曲线+箭头+点，当前编辑路径提亮
+- **待机点可视化**：`enableIdle` 的点 = 橙色大球（1.5 倍）+ 竖直短线 + 水平光环（比普通点醒目）；`idleRotationY` 非 0（约等于 0 视为 0）时从球边缘在水平面画**黄色箭头**指示待机面朝方向，一直显示（选中与否都显示）；总览模式（showAllPaths）同样绘制（普通点仍按路径色）
 - 打点：addPointMode 下左键点击 → `HandleUtility.GUIPointToWorldRay` + `Physics.Raycast` → 命中且 normal.y>0.3 → 向下二次射线吸附（SnapToGround）→ AddPointAt；**Esc 退出**（右键保留给 Scene 视角操作）
 - 窗口关闭存 EditorPrefs（资产路径），重开自动恢复
 - 地面层级编辑：`EditorGUILayout.MaskField` + `UnityEditorInternal.InternalEditorUtility.layers`（⚠️ LayerMaskField 在该程序集不可用）
 
 ### 机制 9：场景组件方式（NPCWaypointEditor + Inspector，可选）
-- 与窗口功能等价：选中组件物体时 OnSceneGUI 画线/打点/手柄；Inspector 面板操作
+- 与窗口功能等价：选中组件物体时 OnSceneGUI 画线/打点/手柄；Inspector 面板操作；待机点可视化与窗口一致（橙色大球+竖线+水平光环，`idleRotationY` 非 0 画黄色角度箭头）
 - ⚠️ 两种编辑器勿同时并行改同一资产
 
 ---
