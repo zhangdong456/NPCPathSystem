@@ -97,6 +97,7 @@ Play
 - **首尾端点强制保留**：否则终点可能被去重丢弃 → 循环路径闭合偏差（修复过的 bug）
 - 输出：`samples[]`（行走点列）+ `pointSampleIndices[]`（每个原始路径点在 samples 中的索引）+ `totalLength`
 - 备注：Catmull-Rom 直角拐弯曲线外扩，总长略大于折线长度，属正常
+- **性能（重要）**：`BuildSamples()` 带缓存失效检查（`NeedsRebuild`/`UpdateCache`：路径点位置/数量 + isLoop/segmentsPerSegment/sampleSpacing 未变则直接复用上次结果）。⚠️ 编辑器 Scene 视图每帧绘制都调用 BuildSamples——20 条 × 80 点全量重算 ≈ 300 万次运算/帧会卡死编辑器；缓存后每帧仅 ~1600 次 Vector3 比较。路径数据变化（打点/拖动/改参数）自动触发重算，实时生效
 
 ### 机制 3：路径占用与随机分配（NPCPathManager）
 - `bool[] _occupied`：一条路径同一时间只允许一个路人
@@ -174,6 +175,16 @@ Play
 ---
 
 ## 六、编译验证命令（Windows git-bash + Unity 2022.3.62f3c1）
+
+**标准入口（推荐）**：工程根目录 `verify.sh` 一键验证：
+```bash
+cd /g/AIWork/Hermes/Unity/NPCPathSystem
+bash verify.sh                       # 默认使用 /d/UnityHub/Editor/2022.3.62f3c1
+bash verify.sh /d/其他Unity根目录     # Unity 版本/路径不同时传根目录覆盖
+```
+包含：① Runtime + Editor 离线编译；② 对刚编译出的真实 NPCRuntime.dll 跑 BuildSamples 缓存行为断言（首次构建/anchor 保留/无变化复用数组/位置或间距变化触发重算/清空点安全）。退出码 0 = 全部通过。
+
+等价手工命令：
 
 ```bash
 cd /g/AIWork/Hermes/Unity/NPCPathSystem

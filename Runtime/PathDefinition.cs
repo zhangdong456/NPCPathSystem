@@ -37,19 +37,28 @@ namespace NPCPathSystem
         [NonSerialized] public int[] pointSampleIndices;   // 每个原始路径点在 samples 中的索引
         [NonSerialized] public float totalLength;          // 曲线总长度（米）
 
+        // ---------- 采样缓存失效检查（性能：编辑器 Scene 视图每帧调用 BuildSamples，输入未变则不重算） ----------
+        [NonSerialized] private Vector3[] _cachedPositions;   // 上次采样时的路径点位置快照
+        [NonSerialized] private bool _cachedIsLoop;
+        [NonSerialized] private int _cachedSegments;
+        [NonSerialized] private float _cachedSpacing;
+
         public int PointCount { get { return points == null ? 0 : points.Count; } }
 
         /// <summary>
         /// 构建采样点列。点数 &lt; 2 时 samples 为空（无法行走）。
         /// 路径点会被强制保留在采样列表中，保证走到路径点时能精确触发待机行为。
+        /// 若路径点/采样参数自上次调用以来未变化，直接复用上次结果（不重算）。
         /// </summary>
         public void BuildSamples()
         {
+            if (!NeedsRebuild()) return;   // 输入未变 → 复用上次采样结果（编辑器每帧调用不再全量重算）
+
             samples = null;
             pointSampleIndices = null;
             totalLength = 0f;
 
-            if (points == null || points.Count < 2) return;
+            if (points == null || points.Count < 2) { UpdateCache(); return; }
             int n = points.Count;
 
             // ---------- 1. Catmull-Rom 密集采样 ----------
@@ -100,6 +109,7 @@ namespace NPCPathSystem
             {
                 samples = new Vector3[] { dense[0] };
                 pointSampleIndices = new int[0];
+                UpdateCache();
                 return;
             }
 
@@ -137,6 +147,31 @@ namespace NPCPathSystem
 
             samples = final.ToArray();
             pointSampleIndices = anchors.ToArray();
+            UpdateCache();
+        }
+
+        /// <summary>采样输入（路径点位置 + 采样参数）是否与上次不同；不同才需要重算</summary>
+        private bool NeedsRebuild()
+        {
+            int n = points == null ? 0 : points.Count;
+            if (_cachedPositions == null || _cachedPositions.Length != n) return true;
+            if (_cachedIsLoop != isLoop || _cachedSegments != segmentsPerSegment
+                || _cachedSpacing != sampleSpacing) return true;
+            for (int i = 0; i < n; i++)
+                if (_cachedPositions[i] != points[i].position) return true;
+            return false;
+        }
+
+        /// <summary>记录当前采样输入快照，供下次 BuildSamples 判断是否需要重算</summary>
+        private void UpdateCache()
+        {
+            int n = points == null ? 0 : points.Count;
+            _cachedPositions = new Vector3[n];
+            if (points != null)
+                for (int i = 0; i < n; i++) _cachedPositions[i] = points[i].position;
+            _cachedIsLoop = isLoop;
+            _cachedSegments = segmentsPerSegment;
+            _cachedSpacing = sampleSpacing;
         }
 
         /// <summary>Catmull-Rom 样条求值（t ∈ [0,1]）</summary>
