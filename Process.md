@@ -22,6 +22,8 @@ Unity 路人 NPC 路径行走系统：在场景中打点编辑多条行走路径
 9. 被占用路径其他路人不可选（互斥）
 10. 旋转只绕 Y 轴，角色永远垂直站立、绝不倾斜
 
+**后续新增**：玩家可见性防穿帮（机制10）——玩家相机能看到路径起点/终点（或距离 <5m）时：起点不分配新路人（防当面刷新）、走完的路人冻结在终点待机直到玩家移开视线（防当面消失）。
+
 ---
 
 ## 二、文件清单与职责
@@ -31,8 +33,8 @@ Unity 路人 NPC 路径行走系统：在场景中打点编辑多条行走路径
 | `Runtime/NPCPathData.cs` | ScriptableObject | 数据资产，`paths: List<PathDefinition>`（右键 Create → NPC → 路径数据 创建） |
 | `Runtime/PathDefinition.cs` | [Serializable] 数据+算法 | 单条路径：点列表、isLoop/loopRounds、采样参数；**BuildSamples() 核心采样算法** |
 | `Runtime/PathPointData.cs` | [Serializable] 数据 | 单个路径点：position + enableIdle/waitTime/idleAnimParam*/idleRotationY |
-| `Runtime/NPCPathManager.cs` | MonoBehaviour | 路人管理器：运行时采样缓存、路径占用表、随机分配 |
-| `Runtime/NPCWalker.cs` | MonoBehaviour | 路人控制器：RootMotion 行走、状态机（Moving/Idling/AwaitingPath）、前瞻转向、Animator 参数控制 |
+| `Runtime/NPCPathManager.cs` | MonoBehaviour | 路人管理器：运行时采样缓存、路径占用表、随机分配（**过滤起点可见路径**）、玩家可见性定时检测（起/终点） |
+| `Runtime/NPCWalker.cs` | MonoBehaviour | 路人控制器：RootMotion 行走、状态机（Moving/Idling/AwaitingPath/**HeldAtEnd**）、前瞻转向、Animator 参数控制 |
 | `Runtime/NPCWaypointEditor.cs` | MonoBehaviour | 场景内编辑组件（可选方式，窗口方式更推荐） |
 | `Editor/NPCPathEditorWindow.cs` | EditorWindow | **推荐入口**：Tools → NPC → 路径编辑器；路径总览多色显示；SceneView.duringSceneGui 打点 |
 | `Editor/NPCWaypointEditorInspector.cs` | CustomEditor | 场景组件的 Inspector + Scene 交互（可选方式） |
@@ -70,10 +72,14 @@ Play
 │    OnAnimatorMove: Moving 时步进采样点（见机制1）
 │    ├─ 到达路径点(IsPathPoint) → HandlePointReached → 配置待机 → Idling
 │    ├─ targetIndex 越界 → HandlePathEnd
-│    │    ├─ 循环路径: loopRounds 未满 → _targetIndex=0 下一圈
-│    │    └─ 否则: manager.ReleasePath → RequestNewPath(排除刚走完的)
+│    │    ├─ 循环路径: loopRounds 未满 → _targetIndex=0 下一圈（不检查可见性）
+│    │    ├─ 终点玩家可见 → HeldAtEnd 冻结（一直播终点待机，见机制10）
+│    │    └─ 否则: FinishPath → manager.ReleasePath → RequestNewPath(排除刚走完的)
+│    └─ HeldAtEnd: 每帧查 manager.IsEndVisible → 不可见 → FinishPath 正常换路
 └─ Idling 计时结束 → OnIdleFinished → 恢复行走参数 → Moving
 ```
+
+另外：NPCPathManager.Update 每 visibilityCheckInterval(0.25s) 重算所有路径起/终点可见性（见机制10）。
 
 ---
 
@@ -101,8 +107,8 @@ Play
 
 ### 机制 3：路径占用与随机分配（NPCPathManager）
 - `bool[] _occupied`：一条路径同一时间只允许一个路人
-- `TryGetAvailablePath(int excludeIndex, out pathIndex)`：收集未占用且 ≠ excludeIndex 的路径 → 随机 → 标记占用
-- 全部占用 → 返回 false → 路人 AwaitingPath 定时重试（pathRetryInterval + 随机 0~2s）
+- `TryGetAvailablePath(int excludeIndex, out pathIndex)`：收集未占用、≠ excludeIndex、**且起点当前未被玩家看到**（机制10）的路径 → 随机 → 标记占用；起点可见的路径被跳过（防当面刷新），全部可用路径起点都可见时返回 false
+- 全部占用/全可见 → 返回 false → 路人 AwaitingPath 定时重试（pathRetryInterval + 随机 0~2s）
 - 循环路径：走完 `loopRounds` 圈才释放（0 = 无限，永久占用该路径）
 
 ### 机制 4：路人状态机（NPCWalker）
@@ -113,7 +119,10 @@ Play
       │                                        ▲
       │ 走完(非循环/圈数满)                     │ RequestNewPath 成功
       ▼                                        │
-   (释放路径) ──TryGetAvailablePath 失败──▶ AwaitingPath ──重试──┘
+   终点可见? ──是──▶ HeldAtEnd(终点冻结待机)     │
+      │否                 │终点不可见了           │
+      ▼                   ▼                    │
+   FinishPath(释放路径) ──TryGetAvailablePath 失败──▶ AwaitingPath ──重试──┘
 ```
 - `_targetIndex`：下一个要到达的采样点索引（单调递增；循环路径走完归零）
 - `_loopCount`：循环路径已走圈数
@@ -159,6 +168,15 @@ Play
 - 插入/复制与窗口一致：Inspector 选中点面板的「插入到点之前/之后」「复制该点」按钮；组件 Inspector 的「插入模式」开关（`insertPointMode` 字段，与 addPointMode 互斥）在 Scene 点击曲线插入；新点偏移 0.5m 并自动选中
 - ⚠️ 两种编辑器勿同时并行改同一资产
 
+### 机制 10：玩家可见性防穿帮（NPCPathManager + NPCWalker，2026-08 新增）
+**目的**：防止玩家看到 NPC 在面前突然刷新（瞬移到起点）或突然消失（走完换路瞬移走）。
+- **可见性判定（NPCPathManager.RefreshVisibility）**：每 `visibilityCheckInterval`(默认 0.25s) 重算一次，写入 `_startVisible[]`/`_endVisible[]` 缓存，Walker 每帧只读缓存（零开销）。取点用采样缓存：`samples[0]`=起点、`samples[last]`=终点
+- **判定规则（IsPointVisibleToPlayer）**：① 与相机距离 < `endpointHideDistance`(默认 5m) → 可见（含背后，防回头瞬间穿帮）；② 否则 `Camera.WorldToViewportPoint` 判断是否在视锥内（z>0 且 x/y∈[0,1]）。**不做遮挡检测**（隔墙也算可见，宁可多等不穿帮）。相机 = `playerCamera` 字段，留空自动 `Camera.main`（每次刷新时重新获取，运行中换相机自动跟随）；**没有相机时全部视为不可见**（不阻止任何刷新/换路）
+- **起点防刷新**：`TryGetAvailablePath` 过滤掉起点可见的路径（`!IsStartVisible(i)`）；全部可用路径起点都可见 → 返回 false → 路人 AwaitingPath 原地待机重试（复用现有重试机制）
+- **终点防消失**：`HandlePathEnd` 走完时 `IsEndVisible(当前路径)` → 不释放不换路，进入 `HeldAtEnd` 冻结态：关行走动画、一直播放终点待机（终点路径点配置了 enableIdle → 用该点的待机参数+idleRotationY；未配置 → Walker 默认待机参数+保持当前朝向）。每帧查 `IsEndVisible` → 不可见 → `FinishPath()`（原释放+换路逻辑）
+- **循环路径**：`loopRounds` 未走完时直接下一圈，**不做可见性检查**；圈数走完按非循环处理（同样会冻结）
+- 闭环效果：NPC 消失时玩家必然看不到它的位置；新路径起点玩家也必然看不到 → 永远不会当面刷新/消失
+
 ---
 
 ## 五、关键约束与坑（改代码必读）
@@ -175,6 +193,7 @@ Play
 10. 循环路径无限圈 = 永久占用，其他路人不可选
 11. **贴地（SnapToGround）只改 Y**：RootMotion 位移是水平的，爬坡/走楼梯靠 LateUpdate 向下射线吸附 Y（参数 groundLayer/groundSnapDistance/groundSnapSmooth）；与水平移动互不干扰
 12. 楼梯台阶过渡观感由 groundSnapSmooth 控制：过小会"飘"，过大会"瞬移跳阶"，建议 6~10 实测调
+13. **可见性防穿帮依赖 Manager.Update 定时刷新**（0.25s）：玩家高速转身瞬间理论上有最长 0.25s 的检测延迟，但距离判定（<5m 含背后）兜底了近距离情况； HeldAtEnd 冻结期间路径**仍被占用**（其他路人不会选到它）；只有一条路径且起点一直可见时，路人会一直 AwaitingPath 不出现（预期行为）
 
 ---
 

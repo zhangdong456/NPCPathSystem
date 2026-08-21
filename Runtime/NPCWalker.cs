@@ -9,6 +9,8 @@ namespace NPCPathSystem
     /// - 旋转永远只绕 Y 轴（角色始终垂直站立，绝不倾斜）
     /// - 到达配置了待机的路径点：播放待机动画 + 转到指定角度 + 等待指定时长
     /// - 非循环路径走完 → 释放路径 → 随机选择新路径（被占用的路径不会被选中）
+    /// - 防穿帮：终点在玩家视野内时冻结在终点待机（HeldAtEnd），玩家看不到后才换路；
+    ///   起点在玩家视野内的路径不参与分配（由 NPCPathManager 过滤）→ 玩家不会看到 NPC 当面消失/刷新
     /// </summary>
     public class NPCWalker : MonoBehaviour
     {
@@ -16,7 +18,8 @@ namespace NPCPathSystem
         {
             Moving,        // 沿路径行走
             Idling,        // 路径点待机
-            AwaitingPath   // 等待分配新路径
+            AwaitingPath,  // 等待分配新路径
+            HeldAtEnd      // 走完但终点在玩家视野内：冻结在终点一直待机，等玩家移开视线后再换路（防当面消失）
         }
 
         [Header("引用")]
@@ -136,6 +139,13 @@ namespace NPCPathSystem
                     _retryTimer -= Time.deltaTime;
                     if (_retryTimer <= 0f) RequestNewPath(_lastFinishedPathIndex);
                     break;
+
+                case WalkerState.HeldAtEnd:
+                    RotateToIdleYaw();
+                    // 终点已不在玩家视野内（且距离足够远）→ 解除冻结，走正常释放+换路流程
+                    if (manager == null || !manager.IsEndVisible(_currentPathIndex))
+                        FinishPath();
+                    break;
             }
         }
 
@@ -183,7 +193,12 @@ namespace NPCPathSystem
             SetIdleParams(true, pt);       // 触发待机动画（路径点参数优先）
         }
 
-        /// <summary>路径走完：循环则进入下一圈，否则释放路径并随机新路径</summary>
+        /// <summary>
+        /// 路径走完：循环则进入下一圈，否则释放路径并随机新路径。
+        /// 防穿帮：走完瞬间终点仍在玩家视野内（或距相机过近）时，先冻结在终点待机（HeldAtEnd），
+        /// 等玩家移开视线后再释放+换路，避免 NPC 在玩家面前突然消失。
+        /// 循环路径圈数未走完时直接下一圈，不做冻结检查。
+        /// </summary>
         private void HandlePathEnd()
         {
             if (_currentDef == null) { _targetIndex = 0; return; }
@@ -199,6 +214,51 @@ namespace NPCPathSystem
                 // 指定圈数已走完 → 按非循环路径处理，释放
             }
 
+            // 终点在玩家视野内 → 冻结在终点一直待机，等玩家看不到时再换路
+            if (manager != null && manager.IsEndVisible(_currentPathIndex))
+            {
+                EnterEndHold();
+                return;
+            }
+
+            FinishPath();
+        }
+
+        /// <summary>
+        /// 进入终点冻结（HeldAtEnd）：关行走动画，一直播放终点待机。
+        /// 终点路径点配置了待机（enableIdle）→ 用该点的待机参数和待机角度；
+        /// 未配置 → 用 Walker 默认待机参数，保持当前朝向。
+        /// </summary>
+        private void EnterEndHold()
+        {
+            _state = WalkerState.HeldAtEnd;
+            ApplySpeed(false);             // 待机恢复动画原始速度
+            SetWalkParams(false);          // 关闭行走动画
+
+            PathPointData endPt = GetEndPoint();
+            if (endPt != null && endPt.enableIdle)
+            {
+                _idleRotationY = endPt.idleRotationY;
+                SetIdleParams(true, endPt);    // 终点配置了其他动作则播放该动作
+            }
+            else
+            {
+                _idleRotationY = _currentYaw;  // 未配置：保持当前朝向
+                SetIdleParams(true, null);     // Walker 默认待机
+            }
+        }
+
+        /// <summary>终点路径点数据（无则返回 null）</summary>
+        private PathPointData GetEndPoint()
+        {
+            if (_currentDef == null || _currentDef.points == null || _currentDef.points.Count == 0)
+                return null;
+            return _currentDef.points[_currentDef.points.Count - 1];
+        }
+
+        /// <summary>走完后的正常收尾：释放路径，随机申请新路径（排除刚走完的）</summary>
+        private void FinishPath()
+        {
             int finished = _currentPathIndex;
             manager.ReleasePath(finished);
             _lastFinishedPathIndex = finished;
