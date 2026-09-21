@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260921T055944969Z-25768-4416eb72f3d4",
+  "runId": "20260921T055944969Z-25768-4416eb72f3d4",
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "e58a6c26f947cea4388c64345cbb3d57b5a93d8f",
+  "diffHash": "c4901c5d45987afa98b6f4777df9a2841148ca36bb34de503cf51b51fb1b05a5",
+  "rulesVersion": "unavailable",
+  "sessionHash": "f5331836b6fd4fc7ddba9f1e975eedbc28d2b26c724ec2ac558f7e29ce1a30e3",
+  "reportRef": ".mimosa/reports/task-review-sess_873780bc-0347-46e4-84f1-98b16e0852ba-20260921T055944969Z-25768-4416eb72f3d4.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "Runtime/NPCPathManager.cs",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "Runtime/NPCWalker.cs",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-21T05:59:45.387Z"
+}

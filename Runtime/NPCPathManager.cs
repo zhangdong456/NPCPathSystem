@@ -27,6 +27,10 @@ namespace NPCPathSystem
         [Min(0.05f)]
         public float visibilityCheckInterval = 0.25f;
 
+        [Header("临时待机点")]
+        [Tooltip("外部引用点：路人走完路径且没有新路径可走时，临时把世界坐标同步到该点等待（只改坐标，不改变父节点）。留空 = 路人在原地等待")]
+        public Transform idlePointTrans;
+
         private bool[] _occupied;            // 路径占用表
         private Vector3[][] _sampleCache;    // 每条路径的采样点缓存
         private int[][] _pointIndexCache;    // 每条路径的路径点→采样点索引缓存
@@ -101,6 +105,21 @@ namespace NPCPathSystem
         {
             if (_occupied != null && pathIndex >= 0 && pathIndex < _occupied.Length)
                 _occupied[pathIndex] = false;
+        }
+
+        /// <summary>
+        /// 获取临时待机点的世界坐标（NPCWalker 走完路径且无新路径可用时调用）。
+        /// idlePointTrans 未赋值时返回 false，路人在原地等待。
+        /// </summary>
+        public bool TryGetIdlePointPosition(out Vector3 position)
+        {
+            if (idlePointTrans == null)
+            {
+                position = Vector3.zero;
+                return false;
+            }
+            position = idlePointTrans.position;
+            return true;
         }
 
         /// <summary>该路径当前是否被占用</summary>

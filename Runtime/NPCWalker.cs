@@ -9,6 +9,7 @@ namespace NPCPathSystem
     /// - 旋转永远只绕 Y 轴（角色始终垂直站立，绝不倾斜）
     /// - 到达配置了待机的路径点：播放待机动画 + 转到指定角度 + 等待指定时长
     /// - 非循环路径走完 → 释放路径 → 随机选择新路径（被占用的路径不会被选中）
+    /// - 走完且暂无新路径：临时把世界坐标同步到管理器 idlePointTrans 的位置等待（只改坐标，不改变父节点）
     /// - 防穿帮：终点在玩家视野内时冻结在终点待机（HeldAtEnd），玩家看不到后才换路；
     ///   起点在玩家视野内的路径不参与分配（由 NPCPathManager 过滤）→ 玩家不会看到 NPC 当面消失/刷新
     /// </summary>
@@ -256,7 +257,10 @@ namespace NPCPathSystem
             return _currentDef.points[_currentDef.points.Count - 1];
         }
 
-        /// <summary>走完后的正常收尾：释放路径，随机申请新路径（排除刚走完的）</summary>
+        /// <summary>
+        /// 走完后的正常收尾：释放路径，随机申请新路径（排除刚走完的）。
+        /// 暂无新路径可用时，临时把世界坐标同步到管理器 idlePointTrans 的位置等待（只改坐标，不改变父节点）。
+        /// </summary>
         private void FinishPath()
         {
             int finished = _currentPathIndex;
@@ -266,7 +270,20 @@ namespace NPCPathSystem
             _currentDef = null;
             _samples = null;
             _pointSampleIndices = null;
-            RequestNewPath(finished);      // 排除刚走完的路径，避免立即重复
+            if (!RequestNewPath(finished))   // 排除刚走完的路径，避免立即重复
+                MoveToIdlePoint();           // 无新路径：临时移动到 idlePointTrans 世界坐标等待
+        }
+
+        /// <summary>
+        /// 走完路径且没有新路径可用：把世界坐标同步到管理器 idlePointTrans 的位置，临时等待重试。
+        /// 只赋值 transform.position（不改变父节点）；移动后立即贴地一次（与瞬移到路径起点一致）。
+        /// idlePointTrans 未配置时不动，保持原地等待。
+        /// </summary>
+        private void MoveToIdlePoint()
+        {
+            if (manager == null || !manager.TryGetIdlePointPosition(out Vector3 pos)) return;
+            transform.position = pos;   // 只同步世界坐标，不改变父节点
+            SnapToGround(true);          // 立即贴地，避免悬空（同瞬移到路径起点）
         }
 
         /// <summary>待机结束，继续沿路径走</summary>
@@ -280,10 +297,10 @@ namespace NPCPathSystem
             if (_targetIndex >= _samples.Length) HandlePathEnd();
         }
 
-        /// <summary>向管理器申请一条未被占用的新路径</summary>
-        private void RequestNewPath(int excludeIndex)
+        /// <summary>向管理器申请一条未被占用的新路径。返回 false = 暂无可用路径（已进入 AwaitingPath 等待重试）</summary>
+        private bool RequestNewPath(int excludeIndex)
         {
-            if (manager == null) { enabled = false; return; }
+            if (manager == null) { enabled = false; return false; }
 
             if (!manager.TryGetAvailablePath(excludeIndex, out int pathIndex))
             {
@@ -293,7 +310,7 @@ namespace NPCPathSystem
                 ApplySpeed(false);
                 SetWalkParams(false);
                 SetIdleParams(true, null);
-                return;
+                return false;
             }
 
             _currentPathIndex = pathIndex;
@@ -308,7 +325,7 @@ namespace NPCPathSystem
                 _currentPathIndex = -1;
                 _state = WalkerState.AwaitingPath;
                 _retryTimer = pathRetryInterval;
-                return;
+                return false;
             }
 
             if (teleportToPathStart)
@@ -324,6 +341,7 @@ namespace NPCPathSystem
             ApplySpeed(true);
             SetWalkParams(true);
             SetIdleParams(false, null);
+            return true;
         }
 
         // ================================================================

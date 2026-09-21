@@ -33,7 +33,7 @@ Unity 路人 NPC 路径行走系统：在场景中打点编辑多条行走路径
 | `Runtime/NPCPathData.cs` | ScriptableObject | 数据资产，`paths: List<PathDefinition>`（右键 Create → NPC → 路径数据 创建） |
 | `Runtime/PathDefinition.cs` | [Serializable] 数据+算法 | 单条路径：点列表、isLoop/loopRounds、采样参数；**BuildSamples() 核心采样算法** |
 | `Runtime/PathPointData.cs` | [Serializable] 数据 | 单个路径点：position + enableIdle/waitTime/idleAnimParam*/idleRotationY |
-| `Runtime/NPCPathManager.cs` | MonoBehaviour | 路人管理器：运行时采样缓存、路径占用表、随机分配（**过滤起点可见路径**）、玩家可见性定时检测（起/终点） |
+| `Runtime/NPCPathManager.cs` | MonoBehaviour | 路人管理器：运行时采样缓存、路径占用表、随机分配（**过滤起点可见路径**）、玩家可见性定时检测（起/终点）、临时待机点 idlePointTrans |
 | `Runtime/NPCWalker.cs` | MonoBehaviour | 路人控制器：RootMotion 行走、状态机（Moving/Idling/AwaitingPath/**HeldAtEnd**）、前瞻转向、Animator 参数控制 |
 | `Runtime/NPCWaypointEditor.cs` | MonoBehaviour | 场景内编辑组件（可选方式，窗口方式更推荐） |
 | `Editor/NPCPathEditorWindow.cs` | EditorWindow | **推荐入口**：Tools → NPC → 路径编辑器；路径总览多色显示；SceneView.duringSceneGui 打点 |
@@ -75,6 +75,7 @@ Play
 │    │    ├─ 循环路径: loopRounds 未满 → _targetIndex=0 下一圈（不检查可见性）
 │    │    ├─ 终点玩家可见 → HeldAtEnd 冻结（一直播终点待机，见机制10）
 │    │    └─ 否则: FinishPath → manager.ReleasePath → RequestNewPath(排除刚走完的)
+│    │         └─ 失败(无可用路径): 世界坐标同步到 manager.idlePointTrans 临时等待（见机制11）
 │    └─ HeldAtEnd: 每帧查 manager.IsEndVisible → 不可见 → FinishPath 正常换路
 └─ Idling 计时结束 → OnIdleFinished → 恢复行走参数 → Moving
 ```
@@ -124,6 +125,7 @@ Play
       ▼                   ▼                    │
    FinishPath(释放路径) ──TryGetAvailablePath 失败──▶ AwaitingPath ──重试──┘
 ```
+- FinishPath 后无新路径：若 Manager 配置了 `idlePointTrans`，Walker 先把世界坐标同步到该点再进入 AwaitingPath 重试（见机制11）
 - `_targetIndex`：下一个要到达的采样点索引（单调递增；循环路径走完归零）
 - `_loopCount`：循环路径已走圈数
 - **到达判定（CheckArrival）**：位置由动画控制无法精确落在采样点，用**水平距离 < arriveDistance（默认0.3m）或目标点已在身后（投影 < 0，防急弯卡死）**判定到达；到达后若该采样点是路径点（∈ _pointSampleIndices）则触发待机
@@ -176,6 +178,13 @@ Play
 - **终点防消失**：`HandlePathEnd` 走完时 `IsEndVisible(当前路径)` → 不释放不换路，进入 `HeldAtEnd` 冻结态：关行走动画、一直播放终点待机（终点路径点配置了 enableIdle → 用该点的待机参数+idleRotationY；未配置 → Walker 默认待机参数+保持当前朝向）。每帧查 `IsEndVisible` → 不可见 → `FinishPath()`（原释放+换路逻辑）
 - **循环路径**：`loopRounds` 未走完时直接下一圈，**不做可见性检查**；圈数走完按非循环处理（同样会冻结）
 - 闭环效果：NPC 消失时玩家必然看不到它的位置；新路径起点玩家也必然看不到 → 永远不会当面刷新/消失
+
+### 机制 11：临时待机点 idlePointTrans（NPCPathManager + NPCWalker，2026-09 新增）
+**目的**：走完路径且暂无新路径可走（全被占用/起点全被玩家看到）时，把路人集中临时安放到场景指定点等待，而不是散落在各条路径终点。
+- Manager 新增外部引用字段 `idlePointTrans` + 查询方法 `TryGetIdlePointPosition(out pos)`（未赋值返回 false）
+- Walker 的 `FinishPath()` 改为检查 `RequestNewPath` 返回值（返回类型改为 bool）：失败 → `MoveToIdlePoint()`：`transform.position = idlePointTrans.position`，**只同步世界坐标、不改变父节点**，随后照常 AwaitingPath 定时重试
+- 移动后 `SnapToGround(true)` 强制贴地一次（与瞬移到路径起点一致）；重试成功后按 `teleportToPathStart` 正常出发
+- `idlePointTrans` 留空 = 行为与之前完全一致（原地等待）；Start 首次申请失败不触发（仅 FinishPath 路径触发）
 
 ---
 
