@@ -1,6 +1,6 @@
 # 路人 NPC 路径行走系统（NPCPathSystem）
 
-Unity 2022.3+ / C# 零第三方依赖。基于 **Animator RootMotion** 的路径行走编辑器 + 运行时系统。
+Unity 6（6000.x，已用 6000.6.0f1 验证）+ / Unity 2022.3+ / C# 零第三方依赖。基于 **Animator RootMotion** 的路径行走编辑器 + 运行时系统。
 
 ---
 
@@ -218,4 +218,4 @@ Project 窗口右键 → **Create → NPC → 路径数据 (Path Data)** → 命
 
 ---
 
-*生成于 2026-08-07，用 Unity 2022.3.62f3c1 的 Mono Roslyn 编译验证（Runtime + Editor 0 错误 0 警告），采样算法经 6 项单元测试验证。*
+*生成于 2026-08-07（Unity 2022.3.62f3c1 编译验证）；2026-09-21 适配并验证 Unity 6（6000.6.0f1）：Runtime + Editor 0 错误，仅 1 条 `FindObjectOfType` 弃用警告（Unity 6 标记为 obsolete，见 Process.md §6），采样算法 6 项单元测试 + verify.sh 7 项缓存断言全部通过。*

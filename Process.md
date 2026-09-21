@@ -206,12 +206,14 @@ Play
 
 ---
 
-## 六、编译验证命令（Windows git-bash + Unity 2022.3.62f3c1）
+## 六、编译验证命令（Windows git-bash + Unity 6 / 6000.6.0f1）
+
+> **2026-09-21 起本机 Unity 为 6（6000.6.0f1），装在 `G:\SoftWare\Unity`**，工程已在该版本下验证通过（Runtime + Editor 0 错误；唯一警告：`FindObjectOfType` 在 Unity 6 被标记 obsolete → CS0618，位于 NPCWalker.Awake，属弃用提示非错误，如需消除可改为 `FindAnyObjectByType<NPCPathManager>()`（2022.3+ 也有该方法））。旧机 Unity 2022.3.62f3c1 的验证结论仍有效。
 
 **标准入口（推荐）**：工程根目录 `verify.sh` 一键验证：
 ```bash
 cd /g/AIWork/Hermes/Unity/NPCPathSystem
-bash verify.sh                       # 默认使用 /d/UnityHub/Editor/2022.3.62f3c1
+bash verify.sh                       # 默认使用 /g/SoftWare/Unity（Unity 6）
 bash verify.sh /d/其他Unity根目录     # Unity 版本/路径不同时传根目录覆盖
 ```
 包含：① Runtime + Editor 离线编译；② 对刚编译出的真实 NPCRuntime.dll 跑 BuildSamples 缓存行为断言（首次构建/anchor 保留/无变化复用数组/位置或间距变化触发重算/清空点安全）。退出码 0 = 全部通过。
@@ -220,8 +222,8 @@ bash verify.sh /d/其他Unity根目录     # Unity 版本/路径不同时传根�
 
 ```bash
 cd /g/AIWork/Hermes/Unity/NPCPathSystem
-MONO="/d/UnityHub/Editor/2022.3.62f3c1/Editor/Data/MonoBleedingEdge/bin/mono.exe"
-CSC="/d/UnityHub/Editor/2022.3.62f3c1/Editor/Data/MonoBleedingEdge/lib/mono/4.5/csc.exe"
+MONO="/g/SoftWare/Unity/Editor/Data/MonoBleedingEdge/bin/mono.exe"
+CSC="/g/SoftWare/Unity/Editor/Data/MonoBleedingEdge/lib/mono/4.5/csc.exe"
 UE="/d/UnityHub/Editor/2022.3.62f3c1/Editor/Data/Managed/UnityEngine"
 NS="$UE/../MonoBleedingEdge/lib/mono/4.5/Facades/netstandard.dll"
 REF="-r:$NS"; for f in "$UE"/*.dll; do REF="$REF -r:$f"; done

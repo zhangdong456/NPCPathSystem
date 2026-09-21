@@ -7,7 +7,7 @@
 # Exit code 0 = all checks pass.
 set -e
 SRC="$(cd "$(dirname "$0")" && pwd)"
-EDITOR_ROOT="${1:-/d/UnityHub/Editor/2022.3.62f3c1}"
+EDITOR_ROOT="${1:-/g/SoftWare/Unity}"   # Unity 6 (6000.6.0f1)；其他机器传自己的 Unity 根目录覆盖
 MONO="$(cygpath -w "$EDITOR_ROOT/Editor/Data/MonoBleedingEdge/bin/mono.exe")"
 CSC="$(cygpath -w "$EDITOR_ROOT/Editor/Data/MonoBleedingEdge/lib/mono/4.5/csc.exe")"
 UE="$(cygpath -w "$EDITOR_ROOT/Editor/Data/Managed/UnityEngine")"
